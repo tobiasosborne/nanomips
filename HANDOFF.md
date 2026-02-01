@@ -10,6 +10,7 @@
   - if_id_reg.v: Pipeline register with stall/flush
   - 18 PC tests + 7 IF stage tests pass
   - Synthesizes to 50 LUTs + 16 DFFs
+- **Hardware Test**: if_test.v runs on UPduino - RGB LED shows PC counting!
 
 ## Current State
 - **5 issues closed**, 3 ready to work on
