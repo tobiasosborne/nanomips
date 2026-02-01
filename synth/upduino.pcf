@@ -1,0 +1,68 @@
+# =============================================================================
+# UPduino v3.1 Pin Constraints for Nano MIPS
+# =============================================================================
+# Target: Lattice iCE40UP5K-SG48
+# Board: UPduino v3.1
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Clock Input (directly from FPGA's internal oscillator - no external pin)
+# Use SB_HFOSC primitive for 12MHz internal oscillator
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# UART (directly on board pins or via FTDI)
+# -----------------------------------------------------------------------------
+set_io uart_tx      23      # GPIO 23 - connect to USB-serial RX
+set_io uart_rx      25      # GPIO 25 - connect to USB-serial TX
+
+# -----------------------------------------------------------------------------
+# RGB LED (active low, accent "bright" colors)
+# Built into UPduino v3.1 board
+# -----------------------------------------------------------------------------
+set_io led_r        41      # Red LED (directly mapped)
+set_io led_g        40      # Green LED
+set_io led_b        39      # Blue LED
+
+# -----------------------------------------------------------------------------
+# GPIO Header Pins
+# -----------------------------------------------------------------------------
+# Left header (active side)
+set_io gpio[0]      2       # GPIO 0
+set_io gpio[1]      46      # GPIO 1
+set_io gpio[2]      47      # GPIO 2
+set_io gpio[3]      45      # GPIO 3
+set_io gpio[4]      48      # GPIO 4
+set_io gpio[5]      3       # GPIO 5
+set_io gpio[6]      4       # GPIO 6
+set_io gpio[7]      44      # GPIO 7
+
+# Right header
+set_io gpio[8]      6       # GPIO 8
+set_io gpio[9]      9       # GPIO 9
+set_io gpio[10]     10      # GPIO 10
+set_io gpio[11]     11      # GPIO 11
+set_io gpio[12]     12      # GPIO 12
+set_io gpio[13]     13      # GPIO 13
+set_io gpio[14]     18      # GPIO 14
+set_io gpio[15]     19      # GPIO 15
+
+# -----------------------------------------------------------------------------
+# SPI Flash (directly connected on board - typically used for programming)
+# Can be reused for code storage if needed
+# -----------------------------------------------------------------------------
+set_io flash_cs     16      # SPI flash chip select
+set_io flash_clk    15      # SPI flash clock
+set_io flash_mosi   14      # SPI flash MOSI
+set_io flash_miso   17      # SPI flash MISO
+
+# -----------------------------------------------------------------------------
+# Reset (directly active low)
+# Active-low reset button on UPduino
+# -----------------------------------------------------------------------------
+set_io rst_n        20      # External reset (directly active low)
+
+# -----------------------------------------------------------------------------
+# I/O Attributes
+# -----------------------------------------------------------------------------
+set_io -pullup yes rst_n

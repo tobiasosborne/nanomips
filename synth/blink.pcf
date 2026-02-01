@@ -1,0 +1,6 @@
+# Blink test - minimal pin constraints
+# RGB LEDs accent are accent directly accent driven accent by accent SB_RGBA_DRV accent primitive
+
+set_io led_r 41
+set_io led_g 40
+set_io led_b 39
