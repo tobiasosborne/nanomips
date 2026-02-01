@@ -1,18 +1,24 @@
-# Handoff - 2026-02-01 (Session 4)
+# Handoff - 2026-02-01 (Session 6)
 
 ## What Was Done
-- **ID Stage & Control Unit** (mips-r0.1x-3ym): Implemented complete instruction decode
-  - control.v: Decodes all 24 instructions to control signals
-  - stage_id.v: Field extraction, immediate extension, register read
-  - id_ex_reg.v: Pipeline register with flush support
-  - 24 control tests + 46 ID stage tests pass
-  - Synthesizes to 277 LUTs + 112 DFFs (stage_id with embedded regfile)
-  - ID/EX register: 104 LUTs + 103 DFFs
+- **Memory Stage** (mips-r0.1x-hlp): Implemented complete MEM stage
+  - stage_mem.v: Address decoding, byte selection, sign/zero extension (66 LUTs)
+  - mem_wb_reg.v: Pipeline register (37 DFFs)
+  - 48 tests pass
+
+- **Write Back Stage** (mips-r0.1x-2j7): Implemented WB stage
+  - stage_wb.v: Result mux (16 LUTs)
+  - 6 tests pass
+
+- **Hardware Test** (mem_test.v): Verified on UPduino
+  - Tests SPRAM word/byte operations
+  - Verifies LB sign extension and LBU zero extension
+  - Cyan LED blinking = all tests pass ✓
 
 ## Current State
-- **6 issues closed**, IF and ID stages complete
-- Pipeline: IF → ID stages fully implemented
-- Ready for EX stage implementation (now unblocked!)
+- **9 issues closed**, all 5 pipeline stages complete
+- **Pipeline: IF → ID → EX → MEM → WB** fully implemented
+- Hardware verified: ALU (ex_test) and Memory (mem_test) working on FPGA
 
 ## Module Summary
 | Module | Tests | Resources |
@@ -22,42 +28,38 @@
 | dmem.v | 14 pass | 1 SPRAM (32KB) |
 | pc_reg.v | 18 pass | ~20 LUTs |
 | stage_if.v + if_id_reg.v | 7 pass | 50 LUTs + 16 DFFs |
-| control.v | 24 pass | ~100 LUTs (combinational) |
+| control.v | 24 pass | ~100 LUTs |
 | stage_id.v | 46 pass | 277 LUTs + 112 DFFs |
 | id_ex_reg.v | - | 104 LUTs + 103 DFFs |
+| alu.v | 39 pass | 172 LUTs |
+| stage_ex.v | 23 pass | 314 LUTs |
+| ex_mem_reg.v | - | 41 DFFs + 42 LUTs |
+| stage_mem.v | 48 pass | 66 LUTs |
+| mem_wb_reg.v | - | 37 DFFs + 1 LUT |
+| stage_wb.v | 6 pass | 16 LUTs |
 
-## Control Signals Generated
-- alu_op[3:0]: ALU operation code
-- alu_src: 0=rt_val, 1=immediate
-- mem_read, mem_write: Memory access
-- mem_byte, mem_unsigned: Byte operations (LB/LBU/SB)
-- reg_write, mem_to_reg: Writeback control
-- branch, branch_ne: Branch instructions
-- jump, jump_reg, link: Jump control
+**Estimated Total**: ~1200 LUTs, ~420 DFFs (well within 5280 LC budget)
+
+## Hardware Tests
+| Test | Status | LED Color |
+|------|--------|-----------|
+| ex_test.v | Pass | Cycling colors (ALU ops) |
+| mem_test.v | Pass | Cyan blinking (word + byte ops) |
 
 ## Next Steps
-Ready issues:
-1. `mips-r0.1x-rh0` - Execute Stage & ALU (now unblocked!)
+1. `mips-r0.1x-6nw` - Pipeline Integration (now unblocked!)
 2. `mips-r0.1x-ikn` - Memory Bus & Address Decoder
 3. `mips-r0.1x-9o9` - UART Peripheral
 4. `mips-r0.1x-e2u` - Assembler
 
-**Recommended**: EX Stage next to continue pipeline flow.
-
-## Hardware Test
-- `id_test.v` running on UPduino - RGB LED shows decoded instruction type
-- Green=ALU, Red=Memory, Blue=Control flow
-- Cycles through all instruction types, verifying control unit decode
-- Note: Uses simplified test (counter + combinational lookup) to avoid pipeline timing issues
-
 ## Test Commands
 ```bash
-# ID Stage tests
-iverilog -o build/tb_control.vvp -I rtl rtl/core/control.v tb/tb_control.v && vvp build/tb_control.vvp
-iverilog -o build/tb_stage_id.vvp -I rtl rtl/core/control.v rtl/core/regfile.v rtl/core/stage_id.v tb/tb_stage_id.v && vvp build/tb_stage_id.vvp
+# Stage tests
+iverilog -o build/tb_stage_mem.vvp -I rtl rtl/core/stage_mem.v tb/tb_stage_mem.v && vvp build/tb_stage_mem.vvp
+iverilog -o build/tb_stage_wb.vvp -I rtl rtl/core/stage_wb.v tb/tb_stage_wb.v && vvp build/tb_stage_wb.vvp
 
-# Previous tests
-iverilog -o build/tb_pc_reg.vvp -I rtl rtl/core/pc_reg.v tb/tb_pc_reg.v && vvp build/tb_pc_reg.vvp
-iverilog -o build/tb_regfile.vvp -I rtl rtl/core/regfile.v tb/tb_regfile.v && vvp build/tb_regfile.vvp
-iverilog -o build/tb_dmem.vvp -I rtl rtl/mem/dmem.v tb/tb_dmem.v && vvp build/tb_dmem.vvp
+# Hardware test synthesis & programming
+yosys -p "read_verilog -I rtl -DSYNTHESIS rtl/nanomips_defs.vh rtl/mem/dmem.v rtl/core/stage_mem.v rtl/mem_test.v; synth_ice40 -top mem_test -json build/mem_test.json"
+nextpnr-ice40 --up5k --package sg48 --json build/mem_test.json --pcf synth/mem_test.pcf --asc build/mem_test.asc
+icepack build/mem_test.asc build/mem_test.bin && iceprog build/mem_test.bin
 ```
