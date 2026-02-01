@@ -49,3 +49,29 @@
 - Ubuntu packages: yosys, nextpnr-ice40, fpga-icestorm, iverilog, gtkwave
 - UPduino v3.1 uses internal oscillator (SB_HFOSC) - no external clock pin
 - RGB LED uses SB_RGBA_DRV primitive with current limiting
+
+### WSL2 FPGA Programming (UPduino v3.1)
+USB devices don't pass through to WSL2 by default. Required steps:
+
+1. **Windows side (PowerShell Admin):**
+   ```powershell
+   winget install usbipd              # Install once
+   usbipd list                        # Find BUSID (e.g., 1-3)
+   usbipd bind --busid <BUSID>        # Bind device
+   usbipd attach --wsl --busid <BUSID> # Attach to WSL
+   ```
+
+2. **WSL side - unbind kernel driver:**
+   ```bash
+   sudo sh -c 'echo 1-1:1.0 > /sys/bus/usb/drivers/ftdi_sio/unbind'
+   ```
+   The ftdi_sio driver grabs the device and blocks libftdi access.
+
+3. **Program:**
+   ```bash
+   iceprog build/blink.bin
+   ```
+
+- UPduino v3.1 USB IDs: 0403:6014 (FTDI FT232H)
+- Device appears at `/dev/ttyUSB0` but iceprog needs raw USB access
+- Must unbind driver EVERY time after reattaching USB

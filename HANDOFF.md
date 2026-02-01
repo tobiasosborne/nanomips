@@ -3,61 +3,42 @@
 ## What Was Done
 - Installed FPGA toolchain (yosys, nextpnr-ice40, icestorm, iverilog, gtkwave)
 - Completed **Project Setup** (mips-r0.1x-aid):
-  - Created directory structure: rtl/{core,mem,periph}, tb, sw/{asm,monitor,tests}, synth, build
-  - Created top-level Makefile with sim/synth/prog targets
-  - Created UPduino v3.1 pin constraint file (synth/upduino.pcf)
-  - Created ISA defines header (rtl/nanomips_defs.vh)
-  - Verified toolchain with blink example (synthesis + simulation)
+  - Created directory structure, Makefile, pin constraints, ISA defines
+  - Verified toolchain with blink example
 - Completed **Register File** (mips-r0.1x-8nf):
-  - 8x16-bit register file with r0 hardwired to zero
-  - Dual read ports, single write port, write-first forwarding
-  - All 12 tests pass, synthesizes to 112 DFFs + 239 LUTs
+  - 8x16-bit with r0=0, dual read, write-first forwarding
+  - 12 tests pass, synthesizes to 112 DFFs + 239 LUTs
 - Completed **Instruction Memory** (mips-r0.1x-zac):
-  - 2KB (1024x16) instruction memory using EBR
-  - 1-cycle read latency, hex file initialization
-  - Created tools/bin2hex.py conversion utility
-  - All 8 tests pass
+  - 2KB EBR, 1-cycle latency, hex init
+  - 8 tests pass, created tools/bin2hex.py
+- **FPGA programming verified** - blink test running on UPduino v3.1
+- Initialized git repo, first commit (095e810)
 
 ## Current State
 - **3 issues closed**, 5 ready to work on
+- **FPGA toolchain working end-to-end from WSL2**
 - Foundation modules complete: regfile.v, imem.v
-- Toolchain verified and working
 
-## Files Created
-```
-rtl/
-  nanomips_defs.vh     # ISA constants, opcodes, memory map
-  blink.v              # Toolchain test
-  core/
-    regfile.v          # 8x16 register file
-  mem/
-    imem.v             # 2KB instruction memory
-synth/
-  upduino.pcf          # UPduino v3.1 pin constraints
-  blink.pcf            # Blink test constraints
-tb/
-  tb_regfile.v         # Register file tests (12 tests)
-  tb_imem.v            # Instruction memory tests (8 tests)
-  tb_counter.v         # Toolchain verification
-  test_program.hex     # Test data
-tools/
-  bin2hex.py           # Binary to hex converter
-Makefile               # Top-level build system
+## WSL2 Programming Quick Reference
+```bash
+# After attaching USB with usbipd from Windows:
+sudo sh -c 'echo 1-1:1.0 > /sys/bus/usb/drivers/ftdi_sio/unbind'
+iceprog build/blink.bin
 ```
 
 ## Next Steps
 Ready issues (pick any):
-1. `mips-r0.1x-9c7` - PC Unit & Instruction Fetch Stage
-2. `mips-r0.1x-09p` - Data Memory (SPRAM)
-3. `mips-r0.1x-9o9` - UART Peripheral
-4. `mips-r0.1x-e2u` - Nano MIPS Assembler
-5. `mips-r0.1x-3k9` - GPIO & RGB LED Peripherals
+1. `mips-r0.1x-09p` - Data Memory (SPRAM) - 30 min
+2. `mips-r0.1x-9c7` - PC Unit & IF Stage - 45 min
+3. `mips-r0.1x-9o9` - UART Peripheral - 60 min
+4. `mips-r0.1x-e2u` - Assembler - 60 min
+5. `mips-r0.1x-3k9` - GPIO & RGB LED - 30 min
 
-Recommended order: Data Memory → IF Stage → ID Stage (follows pipeline flow)
+Recommended: Data Memory → IF Stage → ID Stage (pipeline flow)
 
 ## Commands
 ```bash
 bd ready                    # See available work
 make test-regfile           # Run register file tests
-make sim                    # Run all simulation tests
+iverilog -o build/tb_imem.vvp -I rtl -DIMEM_INIT_FILE=\"tb/test_program.hex\" rtl/mem/imem.v tb/tb_imem.v && vvp build/tb_imem.vvp
 ```
