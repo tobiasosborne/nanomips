@@ -436,3 +436,65 @@ wire rst_n_combined = rst_n && por_done;
 - `iverilog -t null` lint doesn't know iCE40 primitives (SB_HFOSC, SB_RGBA_DRV)
 - These are only available during actual iCE40 synthesis
 - Lint errors for these primitives can be ignored
+
+## 2026-02-02 - $readmemh Doesn't Work in Yosys (Session 13)
+
+### The Root Cause
+- **`$readmemh` in initial blocks does NOT work for Yosys EBR synthesis**
+- Even with `-DIMEM_INIT_FILE="file.hex"` passed to Yosys, the memory is NOT initialized
+- The synthesized IMEM contains all zeros (NOPs)
+- This is why simulation worked but hardware didn't - simulation honors $readmemh
+
+### The Solution
+Created `tools/hex2imem.py` to convert hex files to hardcoded Verilog:
+```bash
+python3 tools/hex2imem.py program.hex -o build/imem_init.v
+```
+
+The generated module uses a case statement instead of $readmemh:
+```verilog
+always @(posedge clk) begin
+    if (en) begin
+        case (addr[10:1])
+            10'd0: data <= 16'h723C;  // LUI r1, 60
+            10'd1: data <= 16'h1407;  // ADDI r2, r0, 7
+            // ...
+            default: data <= 16'h0000;
+        endcase
+    end
+end
+```
+
+Yosys synthesizes this correctly into EBR with initialized contents.
+
+### Bottom-Up Hardware Debugging Strategy
+When simulation passes but hardware fails, test from simplest to complex:
+
+1. **Level 0 - Bypass everything**: Counter → LED directly (test clock + LED driver)
+2. **Level 1 - Bypass CPU**: Counter → GPIO → LED (test GPIO module)
+3. **Level 2 - Hardcoded IMEM**: CPU with inline instructions (test CPU without $readmemh)
+4. **Level 3 - Individual instructions**: Test J, BNE, JAL, JR separately
+5. **Level 4 - Combinations**: Test instruction sequences that fail
+
+This isolates exactly where the problem is, layer by layer.
+
+### Test Files Created for Hardware Debugging
+- `rtl/test_led_direct.v` - Pure counter to LED (no CPU, no GPIO)
+- `rtl/test_gpio_direct.v` - Counter writes to GPIO module directly
+- `rtl/test_cpu_hardcoded.v` - CPU with case-statement IMEM
+- `sw/tests/led_no_branch.asm` - Sequential only (no J, no BNE)
+- `sw/tests/led_test_jump.asm` - Tests J instruction alone
+- `sw/tests/led_test_bne.asm` - Tests BNE instruction alone
+
+### Verified Working on Hardware
+- SB_HFOSC (12 MHz internal oscillator) ✓
+- SB_RGBA_DRV (RGB LED driver primitive) ✓
+- GPIO module (write path) ✓
+- CPU sequential execution (LUI, ADDI, SW, NOP) ✓
+- J (unconditional jump) ✓
+- BNE (branch not equal) ✓
+
+### Still Investigating
+- Programs with BNE delay loops followed by more code
+- JAL/JR (subroutine calls) - not yet tested in isolation
+- The led_cycle.asm program stays on first color (red)

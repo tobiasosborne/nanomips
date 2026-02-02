@@ -1,82 +1,110 @@
-# Handoff - 2026-02-02 (Session 12)
+# Handoff - 2026-02-02 (Session 13)
 
 ## What Was Done
-- **Fixed IMEM initialization bug**: Makefile now passes `-DIMEM_INIT_FILE` to Yosys during synthesis
-- **Added power-on reset**: 128-cycle POR counter in nanomips_top.v handles floating rst_n pin
-- **Verified build chain**: Synthesis, PnR, bitstream generation all succeed
-- **Programmed FPGA**: cdone: high, VERIFY OK
+- **Found root cause of LED not working**: `$readmemh` doesn't work in Yosys synthesis for EBR initialization
+- **Created `tools/hex2imem.py`**: Converts hex files to hardcoded Verilog IMEM module that Yosys can synthesize
+- **Bottom-up debugging verified**:
+  - Clock (SB_HFOSC) ✓
+  - LED driver (SB_RGBA_DRV) ✓
+  - GPIO module ✓
+  - CPU sequential execution ✓
+  - J (unconditional jump) ✓
+  - BNE (branch not equal) ✓
+- **Created test hierarchy** in `rtl/` and `sw/tests/`:
+  - `test_led_direct.v` - Counter → LED (bypasses everything)
+  - `test_gpio_direct.v` - Counter → GPIO → LED (bypasses CPU)
+  - `test_cpu_hardcoded.v` - CPU with inline IMEM
+  - Various assembly tests for isolating instruction bugs
 
-## Current State - LED STILL NOT WORKING
+## Current State
 
-**Verified working:**
-- IMEM now loaded with led_cycle.hex in bitstream (confirmed in synth log)
-- Power-on reset added (no longer depends on external rst_n)
-- All simulation tests still pass
-- FPGA programs successfully
+**Working on hardware:**
+- Direct LED blink (no CPU) ✓
+- GPIO direct write (no CPU) ✓
+- CPU with hardcoded simple program (LUI, ADDI, SW, J done) ✓
+- Individual J instruction ✓
+- Individual BNE instruction ✓
 
-**Still broken:**
-- LED stays off on hardware
-- The two bugs we fixed (IMEM init, POR) were real but not the root cause
+**Not yet working:**
+- Full led_cycle.asm (stays red after first color)
+- Programs with delay loops that use BNE + later J
 
-## Bugs Fixed This Session
+## Root Cause Found
 
-### 1. IMEM Not Initialized (Makefile)
-```makefile
-# Before: no IMEM_INIT_FILE passed
-# After:
-PROGRAM ?= $(BUILD_DIR)/led_cycle.hex
-$(YOSYS) -p "read_verilog -DIMEM_INIT_FILE=\"$(PROGRAM)\" ..."
-```
+**`$readmemh` doesn't work in Yosys for iCE40 EBR initialization.**
 
-### 2. Floating Reset Pin (nanomips_top.v)
+The original imem.v used:
 ```verilog
-// Added 8-bit power-on reset counter
-reg [7:0] por_count = 8'd0;
-wire por_done = por_count[7];  // Done after 128 cycles
-always @(posedge clk) begin
-    if (!por_done) por_count <= por_count + 8'd1;
-end
-wire rst_n_combined = rst_n && por_done;
+`ifdef IMEM_INIT_FILE
+    $readmemh(`IMEM_INIT_FILE, mem);
+`endif
 ```
 
-## Remaining Suspected Issues
+This works in simulation but Yosys ignores it during synthesis. The IMEM ends up filled with zeros (NOPs).
 
-Since IMEM is now loaded and reset is handled, the bug must be elsewhere:
+**Solution**: Use `tools/hex2imem.py` to generate hardcoded Verilog:
+```bash
+python3 tools/hex2imem.py program.hex -o build/imem_init.v
+```
 
-1. **Clock not running**: Is SB_HFOSC actually starting? Test: add a simple counter that blinks LED without CPU
+Then synthesize with the generated file instead of `rtl/mem/imem.v`.
 
-2. **CPU stuck in infinite loop**: Is PC advancing? Could be stuck at address 0 or in reset
+## Remaining Bug
 
-3. **GPIO write never reaches hardware**: The store path may have a subtle timing or routing issue
+When J and BNE work individually but programs with delay loops fail:
+- `led_simple_loop.asm` stays red (has BNE delay + J main_loop)
+- `led_cycle.asm` stays red (has JAL/JR + BNE delays)
 
-4. **Synthesis optimization**: Yosys may be optimizing away logic it thinks is unused
+Likely causes to investigate:
+1. Register corruption during delay loops
+2. Hazard unit issue with back-to-back branches
+3. Pipeline timing issue with branch + jump combination
+4. Branch offset calculation for backward branches in loops
 
-5. **Pin mapping**: Are led_r/led_g/led_b actually connected to the right pins?
+## Next Steps
 
-## Debug Strategy for Next Session
+1. **Test delay-then-color**: `sw/tests/led_delay_then_green.asm` (created, not yet tested)
+   - If green appears: BNE loop + sequential works, issue is with J after delay
+   - If stays red: BNE loop somehow corrupts state
 
-### Quick Tests (try first):
-1. **Bypass CPU entirely**: Modify nanomips_top.v to drive gpio_out directly from a counter
-2. **Check clock**: Add a simple blink using just HFOSC + counter + LED driver
+2. **Add debug signals**: Route PC, gpio_sel, etc. to spare GPIO pins for logic analyzer
 
-### If clock works:
-3. **Add debug outputs**: Route internal signals (PC, gpio_sel, gpio_we) to spare GPIO pins
-4. **Simulation with full top**: Create tb_nanomips_top.v that simulates the entire design
+3. **Simulation trace**: Run led_simple_loop in simulation, compare to hardware behavior
 
-### If clock doesn't work:
-5. **Check HFOSC config**: Verify CLKHF_DIV and enable signals are correct
-6. **Try external clock**: Use a GPIO pin as clock input for testing
+## Key Files Created This Session
 
-## Key Files Modified
-- `Makefile` - Added PROGRAM variable, IMEM_INIT_FILE to synthesis
-- `rtl/nanomips_top.v` - Added power-on reset counter
+- `tools/hex2imem.py` - Hex to hardcoded IMEM converter
+- `rtl/test_led_direct.v` - Direct LED test (no CPU)
+- `rtl/test_gpio_direct.v` - GPIO direct test (no CPU)
+- `rtl/test_cpu_hardcoded.v` - CPU test with inline IMEM
+- `sw/tests/led_simple_loop.asm` - LED cycle without JAL/JR
+- `sw/tests/led_no_branch.asm` - Sequential only (no branches)
+- `sw/tests/led_test_jump.asm` - J instruction test
+- `sw/tests/led_test_bne.asm` - BNE instruction test
+- `sw/tests/led_delay_then_green.asm` - Combined test (not yet run)
+- `tb/tb_gpio_simple.v` - Full pipeline trace testbench
 
-## Resource Usage
-- 828 LUTs, ~369 DFFs
-- 4x RAM40_4K (IMEM), 1x SPRAM256KA (DMEM)
-- Timing: Met 12 MHz with large positive slack
+## Build Commands
+
+```bash
+# Assemble program
+python3 sw/asm/nmasm.py sw/tests/program.asm -o build/program.hex -f vhex
+
+# Convert to hardcoded IMEM
+python3 tools/hex2imem.py build/program.hex -o build/imem_init.v
+
+# Synthesize (use imem_init.v instead of imem.v)
+yosys -q -p "read_verilog -I rtl build/imem_init.v rtl/nanomips_top.v rtl/core/*.v rtl/mem/dmem.v rtl/mem/membus.v rtl/periph/gpio.v; synth_ice40 -top nanomips_top -json build/nanomips_final.json"
+
+# Place and route
+nextpnr-ice40 -q --up5k --package sg48 --json build/nanomips_final.json --pcf synth/upduino.pcf --asc build/nanomips_final.asc --freq 12
+
+# Generate bitstream and program
+icepack build/nanomips_final.asc build/nanomips_final.bin
+iceprog build/nanomips_final.bin
+```
 
 ## Open Issues
-- `mips-r0.1x-rk1` - Top-Level Integration (LED still broken)
-- `mips-r0.1x-9o9` - UART Peripheral
-- `mips-r0.1x-0do` - Boot Monitor
+- Delay loop + color change not working (needs more debugging)
+- JAL/JR not tested in isolation yet
+- Makefile not updated for new build flow
