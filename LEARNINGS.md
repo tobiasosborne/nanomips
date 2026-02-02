@@ -498,3 +498,56 @@ This isolates exactly where the problem is, layer by layer.
 - Programs with BNE delay loops followed by more code
 - JAL/JR (subroutine calls) - not yet tested in isolation
 - The led_cycle.asm program stays on first color (red)
+
+## 2026-02-02 - BNE/BEQ Register Bug (Session 14)
+
+### The Bug
+BEQ/BNE were comparing rs vs rt (bits[5:3]) instead of rs vs rd (bits[11:9]).
+
+### Why It's Wrong
+I-type format for BEQ/BNE: `oooo ddd sss iiiiii`
+- rs = bits[8:6] (sss) - first comparison register
+- rd = bits[11:9] (ddd) - second comparison register
+- imm6 = bits[5:0] - includes offset, NOT a register!
+
+The assembler syntax `BNE rs, rd, offset` maps to encoding where:
+- rs goes into sss field (bits[8:6])
+- rd goes into ddd field (bits[11:9])
+
+But stage_id.v was reading rt_field (bits[5:3]) which is part of imm6!
+
+### The Fix
+```verilog
+wire is_branch = (opcode == `OP_BEQ) || (opcode == `OP_BNE);
+assign id_rt_addr = (is_store || is_branch) ? rd_field : rt_field;
+```
+
+### Lesson
+BEQ/BNE are I-type instructions with NO rt field - the second comparison operand is in rd.
+
+## 2026-02-02 - pc_plus_2 Timing Bug (Session 14)
+
+### The Bug
+Branch targets were off by 2 bytes because pc_plus_2 wasn't synchronized with IMEM latency.
+
+### Why It's Wrong
+IMEM has 1-cycle read latency:
+- Cycle N: PC=X, IMEM latches address X
+- Cycle N+1: IMEM outputs instruction from X, but PC is now X+2
+
+When IF/ID captures:
+- if_instr = instruction from X ✓
+- if_pc_plus_2 = PC + 2 = X+4 ✗ (should be X+2 for instruction from X)
+
+Branch target = ex_pc_plus_2 + offset, so if pc_plus_2 is 2 too large, branch goes to wrong address.
+
+### The Fix
+Add register to delay pc_plus_2 by 1 cycle:
+```verilog
+reg [15:0] pc_plus_2_delayed;
+always @(posedge clk) pc_plus_2_delayed <= pc_plus_2;
+assign if_pc_plus_2 = pc_plus_2_delayed;
+```
+
+### Lesson
+Any signal that accompanies the instruction must match the IMEM latency. If IMEM has N cycles latency, delay accompanying signals by N cycles.

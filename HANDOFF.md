@@ -1,99 +1,62 @@
-# Handoff - 2026-02-02 (Session 13)
+# Handoff - 2026-02-02 (Session 14)
 
 ## What Was Done
-- **Found root cause of LED not working**: `$readmemh` doesn't work in Yosys synthesis for EBR initialization
-- **Created `tools/hex2imem.py`**: Converts hex files to hardcoded Verilog IMEM module that Yosys can synthesize
-- **Bottom-up debugging verified**:
-  - Clock (SB_HFOSC) ✓
-  - LED driver (SB_RGBA_DRV) ✓
-  - GPIO module ✓
-  - CPU sequential execution ✓
-  - J (unconditional jump) ✓
-  - BNE (branch not equal) ✓
-- **Created test hierarchy** in `rtl/` and `sw/tests/`:
-  - `test_led_direct.v` - Counter → LED (bypasses everything)
-  - `test_gpio_direct.v` - Counter → GPIO → LED (bypasses CPU)
-  - `test_cpu_hardcoded.v` - CPU with inline IMEM
-  - Various assembly tests for isolating instruction bugs
+- **Fixed BNE comparison register bug**: BEQ/BNE were comparing rs vs rt (bits[5:3]) instead of rs vs rd (bits[11:9])
+- **Fixed pc_plus_2 timing bug**: Branch target calculation was off by 2 due to IMEM latency mismatch
+- Both fixes in commit 58f675d
+
+## Bug Details
+
+### Bug 1: BNE Comparing Wrong Registers
+**Location**: `rtl/core/stage_id.v`
+
+The I-type format for BEQ/BNE is `oooo ddd sss iiiiii`:
+- rs = bits[8:6] (sss field)
+- rd = bits[11:9] (ddd field) - the second comparison register
+- imm6 = bits[5:0] (includes what would be rt in R-type)
+
+The code was reading `rt_field` (bits[5:3]) as the second operand, but for BEQ/BNE it should be `rd_field` (bits[11:9]).
+
+**Fix**: Added `is_branch` detection and use `rd_field` for branches like we do for stores.
+
+### Bug 2: pc_plus_2 Timing Mismatch
+**Location**: `rtl/core/stage_if.v`
+
+IMEM has 1-cycle read latency:
+- Cycle N: PC=X, IMEM starts reading from X
+- Cycle N+1: IMEM outputs instruction from X, but PC is now X+2
+
+When IF/ID register captures, it was using current `pc_plus_2 = PC + 2 = X+4`, but instruction is from X, so we need X+2.
+
+**Fix**: Added `pc_plus_2_delayed` register to delay pc_plus_2 by 1 cycle to match IMEM latency.
 
 ## Current State
 
-**Working on hardware:**
-- Direct LED blink (no CPU) ✓
-- GPIO direct write (no CPU) ✓
-- CPU with hardcoded simple program (LUI, ADDI, SW, J done) ✓
-- Individual J instruction ✓
-- Individual BNE instruction ✓
+**Working in simulation**:
+- BNE/BEQ loops now work correctly
+- `led_delay_then_green.asm` passes (shows red, delays, shows green)
+- Branch targets are now calculated correctly
 
-**Not yet working:**
-- Full led_cycle.asm (stays red after first color)
-- Programs with delay loops that use BNE + later J
-
-## Root Cause Found
-
-**`$readmemh` doesn't work in Yosys for iCE40 EBR initialization.**
-
-The original imem.v used:
-```verilog
-`ifdef IMEM_INIT_FILE
-    $readmemh(`IMEM_INIT_FILE, mem);
-`endif
-```
-
-This works in simulation but Yosys ignores it during synthesis. The IMEM ends up filled with zeros (NOPs).
-
-**Solution**: Use `tools/hex2imem.py` to generate hardcoded Verilog:
-```bash
-python3 tools/hex2imem.py program.hex -o build/imem_init.v
-```
-
-Then synthesize with the generated file instead of `rtl/mem/imem.v`.
-
-## Remaining Bug
-
-When J and BNE work individually but programs with delay loops fail:
-- `led_simple_loop.asm` stays red (has BNE delay + J main_loop)
-- `led_cycle.asm` stays red (has JAL/JR + BNE delays)
-
-Likely causes to investigate:
-1. Register corruption during delay loops
-2. Hazard unit issue with back-to-back branches
-3. Pipeline timing issue with branch + jump combination
-4. Branch offset calculation for backward branches in loops
+**Not yet tested on hardware**:
+- Need to synthesize with hardcoded IMEM and test on FPGA
 
 ## Next Steps
 
-1. **Test delay-then-color**: `sw/tests/led_delay_then_green.asm` (created, not yet tested)
-   - If green appears: BNE loop + sequential works, issue is with J after delay
-   - If stays red: BNE loop somehow corrupts state
-
-2. **Add debug signals**: Route PC, gpio_sel, etc. to spare GPIO pins for logic analyzer
-
-3. **Simulation trace**: Run led_simple_loop in simulation, compare to hardware behavior
-
-## Key Files Created This Session
-
-- `tools/hex2imem.py` - Hex to hardcoded IMEM converter
-- `rtl/test_led_direct.v` - Direct LED test (no CPU)
-- `rtl/test_gpio_direct.v` - GPIO direct test (no CPU)
-- `rtl/test_cpu_hardcoded.v` - CPU test with inline IMEM
-- `sw/tests/led_simple_loop.asm` - LED cycle without JAL/JR
-- `sw/tests/led_no_branch.asm` - Sequential only (no branches)
-- `sw/tests/led_test_jump.asm` - J instruction test
-- `sw/tests/led_test_bne.asm` - BNE instruction test
-- `sw/tests/led_delay_then_green.asm` - Combined test (not yet run)
-- `tb/tb_gpio_simple.v` - Full pipeline trace testbench
+1. **Synthesize and test on FPGA**: Use the new build flow with `hex2imem.py`
+2. **Test led_simple_loop.asm**: Has longer delay (LUI r2, 4 = 4096 iterations) but should work now
+3. **Test led_cycle.asm**: Full color cycling with JAL/JR
+4. **Run full ISA test suite**: Verify no regressions from the fixes
 
 ## Build Commands
 
 ```bash
-# Assemble program
-python3 sw/asm/nmasm.py sw/tests/program.asm -o build/program.hex -f vhex
+# Assemble
+python3 sw/asm/nmasm.py sw/tests/led_delay_then_green.asm -o build/program.hex -f vhex
 
 # Convert to hardcoded IMEM
 python3 tools/hex2imem.py build/program.hex -o build/imem_init.v
 
-# Synthesize (use imem_init.v instead of imem.v)
+# Synthesize
 yosys -q -p "read_verilog -I rtl build/imem_init.v rtl/nanomips_top.v rtl/core/*.v rtl/mem/dmem.v rtl/mem/membus.v rtl/periph/gpio.v; synth_ice40 -top nanomips_top -json build/nanomips_final.json"
 
 # Place and route
@@ -105,6 +68,5 @@ iceprog build/nanomips_final.bin
 ```
 
 ## Open Issues
-- Delay loop + color change not working (needs more debugging)
 - JAL/JR not tested in isolation yet
-- Makefile not updated for new build flow
+- Full test suite not run after fixes
