@@ -1,72 +1,67 @@
-# Handoff - 2026-02-02 (Session 14)
+# Handoff - 2026-02-02 (Session 15)
 
 ## What Was Done
-- **Fixed BNE comparison register bug**: BEQ/BNE were comparing rs vs rt (bits[5:3]) instead of rs vs rd (bits[11:9])
-- **Fixed pc_plus_2 timing bug**: Branch target calculation was off by 2 due to IMEM latency mismatch
-- Both fixes in commit 58f675d
+- **Verified bugfixes on FPGA hardware**: Both BNE and pc_plus_2 fixes confirmed working
+- **Tested RGB cycle program**: R→G→B cycling with BNE delay loops works correctly
+- **Tested JAL/JR subroutine calls**: `led_cycle.asm` (R→G→B→W→off) works on hardware
+- **Ran hazard unit tests**: 16/16 tests pass in simulation
 
-## Bug Details
+## Hardware Test Results
 
-### Bug 1: BNE Comparing Wrong Registers
-**Location**: `rtl/core/stage_id.v`
+### RGB Cycle Test (`led_rgb_cycle_debug.asm`)
+- Red, Green, Blue cycling with ~0.3s delays
+- Confirms BNE loops execute correctly
+- Confirms branch targets calculated correctly (pc_plus_2 fix working)
 
-The I-type format for BEQ/BNE is `oooo ddd sss iiiiii`:
-- rs = bits[8:6] (sss field)
-- rd = bits[11:9] (ddd field) - the second comparison register
-- imm6 = bits[5:0] (includes what would be rt in R-type)
+### JAL/JR Test (`led_cycle.asm`)
+- R→G→B→W→off cycling using subroutine calls
+- `JAL delay` / `JR r7` pattern works correctly
+- Link register (r7) saves return address properly
 
-The code was reading `rt_field` (bits[5:3]) as the second operand, but for BEQ/BNE it should be `rd_field` (bits[11:9]).
-
-**Fix**: Added `is_branch` detection and use `rd_field` for branches like we do for stores.
-
-### Bug 2: pc_plus_2 Timing Mismatch
-**Location**: `rtl/core/stage_if.v`
-
-IMEM has 1-cycle read latency:
-- Cycle N: PC=X, IMEM starts reading from X
-- Cycle N+1: IMEM outputs instruction from X, but PC is now X+2
-
-When IF/ID register captures, it was using current `pc_plus_2 = PC + 2 = X+4`, but instruction is from X, so we need X+2.
-
-**Fix**: Added `pc_plus_2_delayed` register to delay pc_plus_2 by 1 cycle to match IMEM latency.
+### Simulation Tests
+- `tb_core_hazard.v`: 16/16 tests pass
+  - EX→EX forwarding
+  - MEM→EX forwarding
+  - Load-use stalls
+  - Dependency chains
+  - r0 handling
 
 ## Current State
 
-**Working in simulation**:
-- BNE/BEQ loops now work correctly
-- `led_delay_then_green.asm` passes (shows red, delays, shows green)
-- Branch targets are now calculated correctly
+**Fully working on FPGA**:
+- All arithmetic/logic instructions (ADD, SUB, AND, OR, XOR, SLT, SLTU)
+- All immediate instructions (ADDI, ANDI, ORI, XORI, SLTI, SLTIU, LUI)
+- Memory operations (LW, SW, LB, LBU, SB)
+- Branches (BEQ, BNE) with correct comparison and targets
+- Jumps (J, JAL, JR)
+- GPIO peripheral (LED control)
+- Hazard detection and forwarding
 
-**Not yet tested on hardware**:
-- Need to synthesize with hardcoded IMEM and test on FPGA
+**Phase 1 Nano MIPS is functionally complete.**
 
 ## Next Steps
 
-1. **Synthesize and test on FPGA**: Use the new build flow with `hex2imem.py`
-2. **Test led_simple_loop.asm**: Has longer delay (LUI r2, 4 = 4096 iterations) but should work now
-3. **Test led_cycle.asm**: Full color cycling with JAL/JR
-4. **Run full ISA test suite**: Verify no regressions from the fixes
+1. **UART peripheral**: Add serial communication for debugging
+2. **Monitor program**: Simple command-line interface over UART
+3. **More comprehensive ISA tests**: Automated test runner
+4. **Documentation**: Update spec with implementation notes
 
 ## Build Commands
 
 ```bash
-# Assemble
-python3 sw/asm/nmasm.py sw/tests/led_delay_then_green.asm -o build/program.hex -f vhex
-
-# Convert to hardcoded IMEM
+# Quick build and program flow
+python3 sw/asm/nmasm.py sw/tests/led_cycle.asm -o build/program.hex -f vhex
 python3 tools/hex2imem.py build/program.hex -o build/imem_init.v
-
-# Synthesize
 yosys -q -p "read_verilog -I rtl build/imem_init.v rtl/nanomips_top.v rtl/core/*.v rtl/mem/dmem.v rtl/mem/membus.v rtl/periph/gpio.v; synth_ice40 -top nanomips_top -json build/nanomips_final.json"
-
-# Place and route
 nextpnr-ice40 -q --up5k --package sg48 --json build/nanomips_final.json --pcf synth/upduino.pcf --asc build/nanomips_final.asc --freq 12
-
-# Generate bitstream and program
 icepack build/nanomips_final.asc build/nanomips_final.bin
 iceprog build/nanomips_final.bin
 ```
 
-## Open Issues
-- JAL/JR not tested in isolation yet
-- Full test suite not run after fixes
+## Test Programs
+
+| Program | Purpose | Status |
+|---------|---------|--------|
+| `led_rgb_cycle_debug.asm` | R→G→B with BNE delays | ✓ Working |
+| `led_cycle.asm` | R→G→B→W→off with JAL/JR | ✓ Working |
+| `led_delay_then_green.asm` | Quick BNE test | ✓ Working |

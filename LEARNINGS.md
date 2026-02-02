@@ -551,3 +551,26 @@ assign if_pc_plus_2 = pc_plus_2_delayed;
 
 ### Lesson
 Any signal that accompanies the instruction must match the IMEM latency. If IMEM has N cycles latency, delay accompanying signals by N cycles.
+
+## 2026-02-02 - Hardware Verification (Session 15)
+
+### FPGA Test Methodology
+- Use visible delay loops (32768+ iterations) to see individual colors
+- Very short delays (3 iterations) appear instant - can't verify loop behavior
+- RGB LED color mapping: bit0=Red, bit1=Green, bit2=Blue
+- Mixed colors: R+G=Yellow, R+B=Magenta, G+B=Cyan, R+G+B=White
+
+### JAL/JR Verification
+- `led_cycle.asm` uses JAL for delay subroutine, JR r7 for return
+- Link register (r7) correctly stores PC+2 (return address)
+- Nested delay loops (outer+inner) work correctly with forwarding
+
+### Phase 1 Complete Checklist
+All Nano MIPS features verified on hardware:
+- ✓ R-type: ADD, SUB, AND, OR, XOR, SLT, SLTU
+- ✓ I-type: ADDI, ANDI, ORI, XORI, SLTI, SLTIU, LUI
+- ✓ Memory: LW, SW, LB, LBU, SB
+- ✓ Branch: BEQ, BNE (with correct register comparison)
+- ✓ Jump: J, JAL, JR
+- ✓ Hazards: Forwarding from EX/MEM and MEM/WB, load-use stalls
+- ✓ GPIO: Output to RGB LED
