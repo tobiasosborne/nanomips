@@ -22,7 +22,7 @@ module stage_mem (
     input  wire [15:0] dmem_rdata,       // Read data from DMEM
 
     // To data memory
-    output wire [14:0] dmem_addr,        // DMEM byte address (32KB = 15 bits)
+    output wire [15:0] dmem_addr,        // Full 16-bit address for peripheral routing
     output wire [15:0] dmem_wdata,       // Write data to DMEM
     output wire        dmem_we,          // DMEM write enable
     output wire [1:0]  dmem_byte_en,     // Byte enables: [1]=high, [0]=low
@@ -56,11 +56,10 @@ module stage_mem (
     assign region_gpio = (alu_result >= `GPIO_BASE) && (alu_result <= 16'hF01F);
 
     // -------------------------------------------------------------------------
-    // DMEM Address Calculation
+    // Memory Address Output
     // -------------------------------------------------------------------------
-    // Convert full address to DMEM-relative address (subtract 0x1000)
-    wire [15:0] dmem_offset = alu_result - `DMEM_BASE;
-    assign dmem_addr = dmem_offset[14:0];  // 15-bit address for 32KB
+    // Output full 16-bit address for peripheral routing by top-level
+    assign dmem_addr = alu_result;
 
     // -------------------------------------------------------------------------
     // Byte Selection
@@ -93,11 +92,11 @@ module stage_mem (
     // The byte_en will mask off the unwanted byte
     assign dmem_wdata = mem_byte ? {store_data[7:0], store_data[7:0]} : store_data;
 
-    // Write enable: only write to DMEM region
-    assign dmem_we = mem_write && region_dmem;
+    // Write enable: for any memory-mapped write (routing handled by membus)
+    assign dmem_we = mem_write;
 
-    // Chip enable: active during any DMEM access
-    assign dmem_en = (mem_read || mem_write) && region_dmem;
+    // Chip enable: active during any memory access
+    assign dmem_en = mem_read || mem_write;
 
     // -------------------------------------------------------------------------
     // Read Data Processing

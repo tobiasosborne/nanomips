@@ -68,9 +68,14 @@ module stage_id (
     wire [10:0] target11 = id_instr[10:0];
     wire        link_bit = id_instr[11];
 
+    // Detect store instructions (SW/SB)
+    // For stores, the data source register is in rd_field (bits[11:9]), not rt_field
+    wire is_store = (opcode == `OP_SW) || (opcode == `OP_SB);
+
     // Register addresses
     assign id_rs_addr = rs_field;
-    assign id_rt_addr = rt_field;
+    // For stores, "rt" (data source) is in rd_field; for others it's in rt_field
+    assign id_rt_addr = is_store ? rd_field : rt_field;
 
     // Destination register:
     // - JAL: r7 (return address register)
@@ -80,12 +85,15 @@ module stage_id (
     // =========================================================================
     // Register File
     // =========================================================================
+    // For stores, read data register from rd_field; others use rt_field
+    wire [2:0] rt_read_addr = is_store ? rd_field : rt_field;
+
     regfile u_regfile (
         .clk(clk),
         .rst_n(rst_n),
         .rs_addr(rs_field),
         .rs_data(id_rs_val),
-        .rt_addr(rt_field),
+        .rt_addr(rt_read_addr),
         .rt_data(id_rt_val),
         .rd_addr(wb_rd_addr),
         .rd_data(wb_rd_data),

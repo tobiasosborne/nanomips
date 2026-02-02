@@ -28,7 +28,7 @@ module alu (
             `ALU_XOR:    result = a ^ b;
             `ALU_SLT:    result = ($signed(a) < $signed(b)) ? 16'd1 : 16'd0;
             `ALU_SLTU:   result = (a < b) ? 16'd1 : 16'd0;
-            `ALU_LUI:    result = {b[5:0], 10'b0};  // imm6 << 10
+            `ALU_LUI:    result = b;  // ID stage pre-computes LUI extension
             `ALU_PASS_A: result = a;                // For JR (pass rs)
             `ALU_PASS_B: result = b;                // Pass operand B
             default:     result = 16'd0;

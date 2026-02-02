@@ -65,4 +65,4 @@ set_io rst_n        20      # External reset (directly active low)
 # -----------------------------------------------------------------------------
 # I/O Attributes
 # -----------------------------------------------------------------------------
-set_io -pullup yes rst_n
+# set_io -pullup yes rst_n  # pullup not supported in nextpnr
