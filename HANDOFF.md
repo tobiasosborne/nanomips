@@ -1,65 +1,82 @@
-# Handoff - 2026-02-01 (Session 6)
+# Handoff - 2026-02-02 (Session 12)
 
 ## What Was Done
-- **Memory Stage** (mips-r0.1x-hlp): Implemented complete MEM stage
-  - stage_mem.v: Address decoding, byte selection, sign/zero extension (66 LUTs)
-  - mem_wb_reg.v: Pipeline register (37 DFFs)
-  - 48 tests pass
+- **Fixed IMEM initialization bug**: Makefile now passes `-DIMEM_INIT_FILE` to Yosys during synthesis
+- **Added power-on reset**: 128-cycle POR counter in nanomips_top.v handles floating rst_n pin
+- **Verified build chain**: Synthesis, PnR, bitstream generation all succeed
+- **Programmed FPGA**: cdone: high, VERIFY OK
 
-- **Write Back Stage** (mips-r0.1x-2j7): Implemented WB stage
-  - stage_wb.v: Result mux (16 LUTs)
-  - 6 tests pass
+## Current State - LED STILL NOT WORKING
 
-- **Hardware Test** (mem_test.v): Verified on UPduino
-  - Tests SPRAM word/byte operations
-  - Verifies LB sign extension and LBU zero extension
-  - Cyan LED blinking = all tests pass ✓
+**Verified working:**
+- IMEM now loaded with led_cycle.hex in bitstream (confirmed in synth log)
+- Power-on reset added (no longer depends on external rst_n)
+- All simulation tests still pass
+- FPGA programs successfully
 
-## Current State
-- **9 issues closed**, all 5 pipeline stages complete
-- **Pipeline: IF → ID → EX → MEM → WB** fully implemented
-- Hardware verified: ALU (ex_test) and Memory (mem_test) working on FPGA
+**Still broken:**
+- LED stays off on hardware
+- The two bugs we fixed (IMEM init, POR) were real but not the root cause
 
-## Module Summary
-| Module | Tests | Resources |
-|--------|-------|-----------|
-| regfile.v | 12 pass | 112 DFFs + 239 LUTs |
-| imem.v | 8 pass | EBR (2KB) |
-| dmem.v | 14 pass | 1 SPRAM (32KB) |
-| pc_reg.v | 18 pass | ~20 LUTs |
-| stage_if.v + if_id_reg.v | 7 pass | 50 LUTs + 16 DFFs |
-| control.v | 24 pass | ~100 LUTs |
-| stage_id.v | 46 pass | 277 LUTs + 112 DFFs |
-| id_ex_reg.v | - | 104 LUTs + 103 DFFs |
-| alu.v | 39 pass | 172 LUTs |
-| stage_ex.v | 23 pass | 314 LUTs |
-| ex_mem_reg.v | - | 41 DFFs + 42 LUTs |
-| stage_mem.v | 48 pass | 66 LUTs |
-| mem_wb_reg.v | - | 37 DFFs + 1 LUT |
-| stage_wb.v | 6 pass | 16 LUTs |
+## Bugs Fixed This Session
 
-**Estimated Total**: ~1200 LUTs, ~420 DFFs (well within 5280 LC budget)
-
-## Hardware Tests
-| Test | Status | LED Color |
-|------|--------|-----------|
-| ex_test.v | Pass | Cycling colors (ALU ops) |
-| mem_test.v | Pass | Cyan blinking (word + byte ops) |
-
-## Next Steps
-1. `mips-r0.1x-6nw` - Pipeline Integration (now unblocked!)
-2. `mips-r0.1x-ikn` - Memory Bus & Address Decoder
-3. `mips-r0.1x-9o9` - UART Peripheral
-4. `mips-r0.1x-e2u` - Assembler
-
-## Test Commands
-```bash
-# Stage tests
-iverilog -o build/tb_stage_mem.vvp -I rtl rtl/core/stage_mem.v tb/tb_stage_mem.v && vvp build/tb_stage_mem.vvp
-iverilog -o build/tb_stage_wb.vvp -I rtl rtl/core/stage_wb.v tb/tb_stage_wb.v && vvp build/tb_stage_wb.vvp
-
-# Hardware test synthesis & programming
-yosys -p "read_verilog -I rtl -DSYNTHESIS rtl/nanomips_defs.vh rtl/mem/dmem.v rtl/core/stage_mem.v rtl/mem_test.v; synth_ice40 -top mem_test -json build/mem_test.json"
-nextpnr-ice40 --up5k --package sg48 --json build/mem_test.json --pcf synth/mem_test.pcf --asc build/mem_test.asc
-icepack build/mem_test.asc build/mem_test.bin && iceprog build/mem_test.bin
+### 1. IMEM Not Initialized (Makefile)
+```makefile
+# Before: no IMEM_INIT_FILE passed
+# After:
+PROGRAM ?= $(BUILD_DIR)/led_cycle.hex
+$(YOSYS) -p "read_verilog -DIMEM_INIT_FILE=\"$(PROGRAM)\" ..."
 ```
+
+### 2. Floating Reset Pin (nanomips_top.v)
+```verilog
+// Added 8-bit power-on reset counter
+reg [7:0] por_count = 8'd0;
+wire por_done = por_count[7];  // Done after 128 cycles
+always @(posedge clk) begin
+    if (!por_done) por_count <= por_count + 8'd1;
+end
+wire rst_n_combined = rst_n && por_done;
+```
+
+## Remaining Suspected Issues
+
+Since IMEM is now loaded and reset is handled, the bug must be elsewhere:
+
+1. **Clock not running**: Is SB_HFOSC actually starting? Test: add a simple counter that blinks LED without CPU
+
+2. **CPU stuck in infinite loop**: Is PC advancing? Could be stuck at address 0 or in reset
+
+3. **GPIO write never reaches hardware**: The store path may have a subtle timing or routing issue
+
+4. **Synthesis optimization**: Yosys may be optimizing away logic it thinks is unused
+
+5. **Pin mapping**: Are led_r/led_g/led_b actually connected to the right pins?
+
+## Debug Strategy for Next Session
+
+### Quick Tests (try first):
+1. **Bypass CPU entirely**: Modify nanomips_top.v to drive gpio_out directly from a counter
+2. **Check clock**: Add a simple blink using just HFOSC + counter + LED driver
+
+### If clock works:
+3. **Add debug outputs**: Route internal signals (PC, gpio_sel, gpio_we) to spare GPIO pins
+4. **Simulation with full top**: Create tb_nanomips_top.v that simulates the entire design
+
+### If clock doesn't work:
+5. **Check HFOSC config**: Verify CLKHF_DIV and enable signals are correct
+6. **Try external clock**: Use a GPIO pin as clock input for testing
+
+## Key Files Modified
+- `Makefile` - Added PROGRAM variable, IMEM_INIT_FILE to synthesis
+- `rtl/nanomips_top.v` - Added power-on reset counter
+
+## Resource Usage
+- 828 LUTs, ~369 DFFs
+- 4x RAM40_4K (IMEM), 1x SPRAM256KA (DMEM)
+- Timing: Met 12 MHz with large positive slack
+
+## Open Issues
+- `mips-r0.1x-rk1` - Top-Level Integration (LED still broken)
+- `mips-r0.1x-9o9` - UART Peripheral
+- `mips-r0.1x-0do` - Boot Monitor

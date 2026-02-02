@@ -1,0 +1,198 @@
+// =============================================================================
+// Nano MIPS Top-Level for UPduino v3.1
+// =============================================================================
+// Integrates: Core + IMEM + DMEM + GPIO -> RGB LED
+// =============================================================================
+
+module nanomips_top (
+    input  wire        rst_n,      // External reset (directly active low)
+
+    // RGB LED outputs
+    output wire        led_r,
+    output wire        led_g,
+    output wire        led_b
+);
+
+    // =========================================================================
+    // Internal Clock from HFOSC (12 MHz)
+    // =========================================================================
+    wire clk;
+
+    SB_HFOSC #(
+        .CLKHF_DIV("0b10")  // Divide by 4 -> 12 MHz
+    ) u_hfosc (
+        .CLKHFPU(1'b1),
+        .CLKHFEN(1'b1),
+        .CLKHF(clk)
+    );
+
+    // =========================================================================
+    // Power-On Reset Counter (handles floating rst_n pin)
+    // =========================================================================
+    // Count up from 0 on power-on, release reset after counter saturates
+    // This ensures clean startup even if external reset pin is floating
+    reg [7:0] por_count = 8'd0;
+    wire por_done = por_count[7];  // Done after 128 cycles (~10us at 12MHz)
+
+    always @(posedge clk) begin
+        if (!por_done)
+            por_count <= por_count + 8'd1;
+    end
+
+    // =========================================================================
+    // Reset Synchronizer
+    // =========================================================================
+    // Combine external reset with power-on reset
+    wire rst_n_combined = rst_n && por_done;
+
+    reg [2:0] rst_sync;
+    wire rst_n_sync = rst_sync[2];
+
+    always @(posedge clk or negedge rst_n_combined) begin
+        if (!rst_n_combined)
+            rst_sync <= 3'b000;
+        else
+            rst_sync <= {rst_sync[1:0], 1'b1};
+    end
+
+    // =========================================================================
+    // CPU Core
+    // =========================================================================
+    wire [10:0] imem_addr;
+    wire        imem_en;
+    wire [15:0] imem_data;
+
+    wire [15:0] dmem_addr;
+    wire [15:0] dmem_wdata;
+    wire        dmem_we;
+    wire [1:0]  dmem_byte_en;
+    wire        dmem_en;
+    wire [15:0] dmem_rdata;
+
+    nanomips_core u_core (
+        .clk        (clk),
+        .rst_n      (rst_n_sync),
+        .imem_addr  (imem_addr),
+        .imem_en    (imem_en),
+        .imem_data  (imem_data),
+        .dmem_addr  (dmem_addr),
+        .dmem_wdata (dmem_wdata),
+        .dmem_we    (dmem_we),
+        .dmem_byte_en(dmem_byte_en),
+        .dmem_en    (dmem_en),
+        .dmem_rdata (dmem_rdata)
+    );
+
+    // =========================================================================
+    // Instruction Memory (EBR)
+    // =========================================================================
+    imem u_imem (
+        .clk    (clk),
+        .addr   (imem_addr),
+        .en     (imem_en),
+        .data   (imem_data)
+    );
+
+    // =========================================================================
+    // Memory Bus (Address Decoder)
+    // =========================================================================
+    wire        bus_dmem_sel, bus_uart_sel, bus_gpio_sel;
+    wire [14:0] bus_dmem_addr;
+    wire [15:0] bus_dmem_wdata;
+    wire        bus_dmem_we;
+    wire [1:0]  bus_dmem_byte_en;
+    wire        bus_dmem_en;
+    wire [15:0] bus_dmem_rdata;
+
+    wire [3:0]  bus_gpio_addr;
+    wire [15:0] bus_gpio_wdata;
+    wire        bus_gpio_we;
+    wire        bus_gpio_re;
+    wire [15:0] bus_gpio_rdata;
+
+    // Core outputs full 16-bit address for peripheral routing
+    membus u_membus (
+        .addr       (dmem_addr),
+        .write_data (dmem_wdata),
+        .write_en   (dmem_we),
+        .byte_en    (dmem_byte_en),
+        .mem_read   (dmem_en && !dmem_we),
+        .read_data  (dmem_rdata),
+        .dmem_sel   (bus_dmem_sel),
+        .uart_sel   (bus_uart_sel),
+        .gpio_sel   (bus_gpio_sel),
+        .dmem_addr  (bus_dmem_addr),
+        .dmem_wdata (bus_dmem_wdata),
+        .dmem_we    (bus_dmem_we),
+        .dmem_byte_en(bus_dmem_byte_en),
+        .dmem_en    (bus_dmem_en),
+        .dmem_rdata (bus_dmem_rdata),
+        .uart_addr  (),
+        .uart_wdata (),
+        .uart_we    (),
+        .uart_re    (),
+        .uart_rdata (16'h0000),
+        .gpio_addr  (bus_gpio_addr),
+        .gpio_wdata (bus_gpio_wdata),
+        .gpio_we    (bus_gpio_we),
+        .gpio_re    (bus_gpio_re),
+        .gpio_rdata (bus_gpio_rdata)
+    );
+
+    // =========================================================================
+    // Data Memory (SPRAM)
+    // =========================================================================
+    dmem u_dmem (
+        .clk     (clk),
+        .addr    (bus_dmem_addr),
+        .wdata   (bus_dmem_wdata),
+        .we      (bus_dmem_we),
+        .byte_en (bus_dmem_byte_en),
+        .en      (bus_dmem_en),
+        .rdata   (bus_dmem_rdata)
+    );
+
+    // =========================================================================
+    // GPIO Controller
+    // =========================================================================
+    wire [15:0] gpio_out;
+    wire [15:0] gpio_dir;
+
+    gpio u_gpio (
+        .clk      (clk),
+        .rst_n    (rst_n_sync),
+        .sel      (bus_gpio_sel),
+        .addr     (bus_gpio_addr[2:0]),  // Lower 3 bits; gpio uses [2:1] for register select
+        .we       (bus_gpio_we),
+        .wdata    (bus_gpio_wdata),
+        .rdata    (bus_gpio_rdata),
+        .gpio_in  (16'h0000),
+        .gpio_out (gpio_out),
+        .gpio_dir (gpio_dir)
+    );
+
+    // =========================================================================
+    // RGB LED Driver (directly from GPIO bits 0-2)
+    // =========================================================================
+    // GPIO_OUT[0] = Red, [1] = Green, [2] = Blue
+    wire pwm_r = gpio_out[0];
+    wire pwm_g = gpio_out[1];
+    wire pwm_b = gpio_out[2];
+
+    SB_RGBA_DRV #(
+        .CURRENT_MODE("0b1"),       // Half current mode
+        .RGB0_CURRENT("0b000011"),  // 8mA blue
+        .RGB1_CURRENT("0b000011"),  // 8mA green
+        .RGB2_CURRENT("0b000011")   // 8mA red
+    ) u_rgb_drv (
+        .CURREN(1'b1),
+        .RGBLEDEN(1'b1),
+        .RGB0PWM(pwm_b),
+        .RGB1PWM(pwm_g),
+        .RGB2PWM(pwm_r),
+        .RGB0(led_b),
+        .RGB1(led_g),
+        .RGB2(led_r)
+    );
+
+endmodule

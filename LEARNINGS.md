@@ -190,3 +190,249 @@ RESOURCE USAGE: ~890 LUTs, ~309 DFFs (~17% of iCE40UP5K)
 - Hazard unit (drives fwd_a_sel, fwd_b_sel, stall signals)
 - Pipeline integration (nanomips_core.v wiring all stages)
 - UART and GPIO peripherals
+
+## 2026-02-02 - Memory Bus Implementation
+
+### Memory Bus Design
+- Address decoder uses simple comparison logic: `addr >= base && addr <= end`
+- Read mux is priority-encoded (DMEM, then UART, then GPIO, else 0)
+- Unmapped addresses return 0x0000 on read, writes are silently ignored
+- Device address extraction: DMEM subtracts base (0x1000), UART/GPIO use addr[3:0]
+
+### Interface Design Patterns
+- Device selects (dmem_sel, uart_sel, gpio_sel) exposed for external use
+- Separate read/write enables per device (e.g., uart_re, uart_we)
+- Data and address signals pass through to all devices; enables control access
+- Byte enables pass through unchanged (devices handle byte masking)
+
+## 2026-02-02 - Pipeline Integration
+
+### Top-Level Core Wiring
+- `nanomips_core.v` instantiates all 5 stages and 4 pipeline registers
+- Signal naming: prefix indicates source stage (e.g., id_rs_val, ex_alu_result, mem_data)
+- Wire-only connections between stages - no logic in top-level except PC select mux
+
+### PC Selection Logic
+- Priority-encoded mux: branch_taken > jump > jump_reg > sequential
+- Branch target comes from EX stage (resolved there)
+- Jump target comes from ID stage (extracted from instruction)
+- JR target comes from ID stage (register value)
+
+### Hazard Unit Stubs
+- Without hazard unit, use simple stubs: fwd_a_sel=2'b00, fwd_b_sel=2'b00, stall=0, flush=0
+- Programs must use NOP padding to avoid RAW hazards
+- 4 NOPs between dependent instructions ensures register is written before next read
+- Hazard unit will implement: EX/MEM forwarding, MEM/WB forwarding, load-use stall
+
+### Pipeline Timing Analysis
+- Instruction enters IF at cycle N, completes WB at cycle N+4
+- For ADD r3, r1, r2 after ADDI r1 and ADDI r2:
+  - Without forwarding, ADD reads from regfile in ID stage
+  - At that point, ADDI r1 may still be in MEM, ADDI r2 in EX
+  - Neither result is written yet -> ADD reads stale/undefined values
+- NOP padding solution: 4 NOPs gives 4 cycle gap, ensuring WB completes
+
+### Testbench Patterns for Core Testing
+- Use hierarchical access to read register file: `dut.u_stage_id.u_regfile.regs[n]`
+- r0 reads as 0 (hardwired), r1-r7 stored in array
+- Unwritten registers show 'x' in simulation (undefined)
+- Test hex files: use $readmemh with -DIMEM_INIT_FILE on command line
+
+## 2026-02-02 - Nano MIPS Assembler (nmasm.py)
+
+### Two-Pass Assembly Architecture
+- **Pass 1**: Collect labels and symbols, calculate instruction sizes, process directives
+- **Pass 2**: Expand pseudo-instructions, encode real instructions, resolve label references
+- Forward references work because labels are resolved before encoding in pass 2
+
+### Lexer Design
+- Strip leading whitespace BEFORE checking for labels (fixed bug where indented labels failed)
+- Handle comma-separated operands, preserving parentheses for memory operand syntax
+- Case-insensitive for mnemonics, directives, and register names
+- Support both `;` and `#` comment styles
+
+### Instruction Encoding Notes
+- R-type: `0000 ddd sss ttt fff` - all fields are 3 bits
+- I-type: `oooo ddd sss iiiiii` - 4-bit opcode, 6-bit immediate
+- J-type: `1111 L ttttttttttt` - Link bit + 11-bit target
+- BEQ/BNE operand order: `BEQ rs, rd, offset` (swapped from typical MIPS)
+- LUI: immediate goes to bits[15:10], not the typical upper 16
+
+### Branch Offset Calculation
+- Branch offset is relative to PC+2 (the delay slot instruction)
+- Offset is in words (multiply by 2 for byte address)
+- Formula: `offset = (target_addr - (branch_addr + 2)) / 2`
+- Range: -32 to +31 words (-64 to +62 bytes)
+
+### Jump Target Calculation
+- J/JAL target: `{ PC[15:12], target11, 1'b0 }`
+- Target must be in same 4KB region as delay slot instruction
+- Extract 11-bit field: `target11 = (target_addr >> 1) & 0x7FF`
+
+### Pseudo-Instruction Expansions
+- LI expands to LUI + ORI (limited to values with bits[9:6] = 0)
+- PUSH: ADDI sp, sp, -2 then SW rd, 0(sp)
+- POP: LW rd, 0(sp) then ADDI sp, sp, 2
+- B: BEQ r0, r0, offset (unconditional branch)
+- BGT/BLT/BGE/BLE: SLT + conditional BNE/BEQ
+
+### Output Format Notes
+- Intel HEX: Each record for 2-byte word, little-endian byte order
+- Verilog hex: One word per line, ready for $readmemh
+- Binary: Raw bytes, little-endian word order
+
+## 2026-02-02 - Hazard Detection & Forwarding Unit
+
+### Forwarding Logic Design
+- **EX Hazard Priority**: When both EX/MEM and MEM/WB have data for same register, EX/MEM wins (more recent)
+- **Load Special Case**: Can't forward from EX/MEM for loads (data not available until after MEM stage)
+- **r0 Exception**: Must check both source and destination are not r0 before forwarding
+- Forwarding select encoding: 00=regfile, 01=EX/MEM, 10=MEM/WB
+
+### Stall Generation
+- Load-use stall: Check `ex_mem_read` AND destination matches ID source registers
+- JR stall: JR computes target in ID stage, can't use EX-stage forwarding
+- Stall signals: `stall_pc`, `stall_if_id` (hold values), `flush_id_ex` (insert bubble)
+- When stalling, don't flush IF/ID (would lose the instruction waiting)
+
+### Control Hazard Handling
+- Branch resolved in EX stage - delay slot handles the bubble naturally
+- Flush IF/ID when branch taken to kill instruction after delay slot
+- J/JAL don't need flush - delay slot architecture handles it
+
+### Testbench Patterns for Hazard Testing
+- Standalone hazard unit test: Drive inputs directly, check combinational outputs
+- Integrated test: Use inline instruction memory, verify register values after execution
+- Chain of dependencies test: r1->r2->r3->r4 verifies forwarding chain works
+- r0 test: Write to r0 then read - verifies r0 always returns 0 (no forwarding)
+
+### Signal Naming Conventions
+- `id_*`: Signals from ID stage (before ID/EX register)
+- `ex_*`: Signals from ID/EX register (in EX stage)
+- `mem_*`: Signals from EX/MEM register (in MEM stage)
+- `wb_*`: Signals from MEM/WB register (in WB stage)
+
+### Common Pitfalls
+- Forgetting r0 checks: Must check both `rd != 0` AND `rs/rt != 0`
+- Load forwarding: Loads in MEM stage can forward from MEM/WB (via `mem_mem_to_reg`)
+- Stall vs flush priority: Stall takes priority over flush to avoid losing instructions
+
+## 2026-02-02 - ISA Instruction Test Suite
+
+### Test Design Patterns
+- **NOP Padding**: 4 NOPs between dependent instructions when testing without hazard unit
+- **Memory Results**: Store test results at 0x1000+ for verification
+- **Branch Delay Slots**: Always fill with NOP (or useful instruction if possible)
+- **Infinite Loop**: End tests with `J done / NOP` pattern for clean termination
+
+### Immediate Value Constraints
+- ADDI, SLTI, SLTIU: 6-bit signed immediate [-32, +31]
+- ANDI, ORI, XORI: 6-bit unsigned immediate [0, 63]
+- LUI: 6-bit immediate placed in bits[15:10], value range [0, 63]
+- Branch offset: 6-bit signed word offset [-32, +31 words]
+- Memory offset: 6-bit signed byte offset [-32, +31 bytes]
+
+### Test Coverage Strategy
+- **Branch tests split**: Separate "taken" and "not taken" test files for clarity
+- **Multiple sub-tests**: Each test file contains 3-5 sub-tests at different scenarios
+- **Edge cases**: Test extreme values (0, -1, max positive, max negative)
+- **Sign handling**: Test signed vs unsigned differences explicitly
+
+### Assembly Gotchas Discovered
+- Values like 42, 55, 66, 77, 88, 99 are OUT OF RANGE for ADDI (max is 31)
+- Must use LUI+ORI to construct larger values (e.g., 0x1000 = LUI 4)
+- ORI uses zero-extension, so max immediate value loadable is 63
+- To load larger values: LUI for upper bits, ORI for lower 6 bits
+
+### Test Verification Approaches
+1. **Register inspection**: Use hierarchical access in testbench
+2. **Memory inspection**: Read DMEM at 0x1000+ after test runs
+3. **Waveform analysis**: Use gtkwave to view VCD file
+4. **Expected value comparison**: Tests store known values for comparison
+
+## 2026-02-02 - FPGA Top-Level & LED Debugging
+
+### ALU LUI Bug
+- **Problem**: ID stage pre-computes LUI as `{imm6, 10'b0}` (e.g., 60 becomes 0xF000)
+- **Bug**: ALU then did `{b[5:0], 10'b0}` which extracts the LOW bits of 0xF000 → 0
+- **Fix**: ALU LUI case should just pass through `b` since ID already computed the value
+- **Lesson**: When immediate extension is done in ID stage, ALU should not re-process it
+
+### Peripheral Address Routing
+- **Problem**: Core's stage_mem output 15-bit DMEM-relative address, but GPIO is at 0xF014
+- **Fix**: Changed dmem_addr to 16-bit full address for peripheral routing
+- **Also**: Changed dmem_we/dmem_en to activate for ANY memory write, not just DMEM region
+- **Lesson**: For memory-mapped I/O, top-level needs full address to route to correct device
+
+### Store Data Forwarding Issue (Unresolved)
+- **Symptom**: SW instruction stores undefined value (gpio_wdata=xxxx in simulation)
+- **Cause**: SW reads rt in ID stage, but producing instruction hasn't written back yet
+- **Expected**: Hazard unit should set fwd_b_sel to forward from EX/MEM or MEM/WB
+- **Debug**: Need to trace fwd_b_sel and verify hazard detection for store data
+- **Note**: The hazard unit tests pass, but may not cover this specific case
+
+### FPGA Programming (UPduino v3.1)
+- nextpnr-ice40 doesn't support `set_io -pullup` syntax in PCF files
+- Synthesis chain: yosys → nextpnr-ice40 → icepack → iceprog
+- `cdone: high` after programming indicates success
+- If LED still doesn't work after successful program, issue is in RTL not toolchain
+
+## 2026-02-02 - Store Instruction Bug Fix
+
+### I-type Store Register Encoding
+- **Critical insight**: For SW/SB, the data register is in the `rd` field (bits[11:9]), NOT `rt` field (bits[5:3])
+- I-type encoding: `oooo ddd sss iiiiii` where `ddd` is data source for stores
+- This is because the I-type format uses `ddd` for the "destination" but for stores it's the source
+- The `imm6` field (bits[5:0]) includes what would be `rt` in R-type, but for I-type it's just immediate
+
+### Decoder Must Handle Instruction Types
+- stage_id must detect store instructions and select correct register field
+- `id_rt_addr` should be:
+  - `rd_field` (bits[11:9]) for SW, SB
+  - `rt_field` (bits[5:3]) for R-type and other I-type ops
+- Same applies to the regfile read port - must read from correct register
+
+### Testing Gap
+- The hazard unit testbench had no store forwarding tests
+- This allowed the bug to go undetected despite 43 tests passing
+- Always test memory operations with actual store data verification
+
+### Fix Applied But LED Still Off
+- Store register fix was necessary but not sufficient
+- Multiple bugs may exist in the store-to-GPIO path
+- Simulation tests pass but hardware doesn't work = integration issue
+- Next debug: trace full path from SW instruction to gpio_out pins
+
+## 2026-02-02 - FPGA Synthesis Bug Hunting
+
+### IMEM Initialization for FPGA
+- **Critical**: `$readmemh` in Verilog `initial` blocks requires `-D` define during synthesis
+- Yosys command must include: `-DIMEM_INIT_FILE=\"path/to/file.hex\"`
+- Without this, IMEM contains only zeros (NOPs) and CPU does nothing
+- The hex file existing is not enough - it must be passed to the synthesis tool
+
+### Power-On Reset for iCE40
+- iCE40 pins without external pullup can float (often low)
+- If rst_n floats low, CPU stays in permanent reset
+- Solution: Add internal POR counter that releases reset after N cycles
+- Pattern:
+```verilog
+reg [7:0] por_count = 8'd0;
+wire por_done = por_count[7];
+always @(posedge clk) if (!por_done) por_count <= por_count + 1;
+wire rst_n_combined = rst_n && por_done;
+```
+
+### Simulation vs Hardware Debugging
+- When simulation passes but hardware fails, likely causes:
+  1. Memory/ROM not initialized in bitstream
+  2. Clock not running (oscillator config)
+  3. Reset stuck (floating pins)
+  4. Synthesis optimization removing "unused" logic
+  5. Pin mapping errors in PCF
+- Debug approach: bypass complex logic, test primitives directly first
+
+### Yosys/nextpnr Notes
+- `iverilog -t null` lint doesn't know iCE40 primitives (SB_HFOSC, SB_RGBA_DRV)
+- These are only available during actual iCE40 synthesis
+- Lint errors for these primitives can be ignored

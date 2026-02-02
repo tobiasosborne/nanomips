@@ -31,6 +31,9 @@ INCLUDES    = -I$(RTL_DIR)
 # Constraint file
 PCF         = $(SYNTH_DIR)/upduino.pcf
 
+# Default program to load into instruction memory
+PROGRAM     ?= $(BUILD_DIR)/led_cycle.hex
+
 # Build outputs
 JSON        = $(BUILD_DIR)/$(PROJECT).json
 ASC         = $(BUILD_DIR)/$(PROJECT).asc
@@ -68,9 +71,10 @@ $(BUILD_DIR):
 .PHONY: synth
 synth: $(JSON)
 
-$(JSON): $(RTL_SRCS) | $(BUILD_DIR)
+$(JSON): $(RTL_SRCS) $(PROGRAM) | $(BUILD_DIR)
 	@echo "=== Synthesizing with Yosys ==="
-	$(YOSYS) -p "read_verilog $(INCLUDES) $(RTL_SRCS); \
+	@echo "Loading program: $(PROGRAM)"
+	$(YOSYS) -p "read_verilog -DIMEM_INIT_FILE=\"$(PROGRAM)\" $(INCLUDES) $(RTL_SRCS); \
 	             synth_ice40 -top $(TOP) -json $@" \
 	         2>&1 | tee $(BUILD_DIR)/synth.log
 
