@@ -72,10 +72,15 @@ module stage_id (
     // For stores, the data source register is in rd_field (bits[11:9]), not rt_field
     wire is_store = (opcode == `OP_SW) || (opcode == `OP_SB);
 
+    // Detect branch instructions (BEQ/BNE)
+    // For branches, the second comparison register is in rd_field (bits[11:9]), not rt_field
+    // BEQ/BNE format: oooo ddd sss iiiiii where comparison is rs vs rd (not rt!)
+    wire is_branch = (opcode == `OP_BEQ) || (opcode == `OP_BNE);
+
     // Register addresses
     assign id_rs_addr = rs_field;
-    // For stores, "rt" (data source) is in rd_field; for others it's in rt_field
-    assign id_rt_addr = is_store ? rd_field : rt_field;
+    // For stores and branches, "rt" (data source/compare) is in rd_field; for others it's in rt_field
+    assign id_rt_addr = (is_store || is_branch) ? rd_field : rt_field;
 
     // Destination register:
     // - JAL: r7 (return address register)
@@ -85,8 +90,8 @@ module stage_id (
     // =========================================================================
     // Register File
     // =========================================================================
-    // For stores, read data register from rd_field; others use rt_field
-    wire [2:0] rt_read_addr = is_store ? rd_field : rt_field;
+    // For stores and branches, read data register from rd_field; others use rt_field
+    wire [2:0] rt_read_addr = (is_store || is_branch) ? rd_field : rt_field;
 
     regfile u_regfile (
         .clk(clk),

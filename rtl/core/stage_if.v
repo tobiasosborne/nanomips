@@ -55,8 +55,18 @@ module stage_if (
     assign imem_addr = pc[10:0];
     assign imem_en = 1'b1;  // Always enabled (power gating handled externally)
 
+    // Delay pc_plus_2 by 1 cycle to match IMEM latency
+    // When IMEM outputs instruction from addr X, we need X+2 (not current PC+2)
+    reg [15:0] pc_plus_2_delayed;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            pc_plus_2_delayed <= 16'h0002;
+        else
+            pc_plus_2_delayed <= pc_plus_2;
+    end
+
     // Outputs to IF/ID register
     assign if_instr = imem_data;
-    assign if_pc_plus_2 = pc_plus_2;
+    assign if_pc_plus_2 = pc_plus_2_delayed;
 
 endmodule
