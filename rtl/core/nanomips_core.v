@@ -23,7 +23,17 @@ module nanomips_core (
     output wire        dmem_we,
     output wire [1:0]  dmem_byte_en,
     output wire        dmem_en,
-    input  wire [15:0] dmem_rdata
+    input  wire [15:0] dmem_rdata,
+
+    // Debug outputs for oscilloscope probing
+    output wire [15:0] dbg_pc,           // Current PC value
+    output wire [15:0] dbg_instr,        // Current instruction
+    output wire        dbg_branch_taken, // Branch was taken
+    output wire        dbg_jump,         // Jump executing
+    output wire        dbg_mem_write,    // Memory write active
+    output wire        dbg_mem_read,     // Memory read active
+    output wire        dbg_reg_write,    // Register write in WB
+    output wire        dbg_stall         // Pipeline stalled
 );
 
     // =========================================================================
@@ -436,5 +446,17 @@ module nanomips_core (
         .mem_to_reg (wb_mem_to_reg),
         .wb_data    (wb_data)
     );
+
+    // =========================================================================
+    // Debug Outputs
+    // =========================================================================
+    assign dbg_pc           = {5'b0, imem_addr};  // Current fetch address
+    assign dbg_instr        = id_instr;           // Instruction in ID stage
+    assign dbg_branch_taken = ex_branch_taken;    // Branch taken in EX
+    assign dbg_jump         = id_jump | id_jump_reg;  // Jump in ID
+    assign dbg_mem_write    = mem_mem_write;      // Store in MEM stage
+    assign dbg_mem_read     = mem_mem_read;       // Load in MEM stage
+    assign dbg_reg_write    = wb_reg_write;       // Writeback active
+    assign dbg_stall        = stall_pc;           // Pipeline stalled
 
 endmodule

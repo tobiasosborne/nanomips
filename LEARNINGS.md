@@ -574,3 +574,11 @@ All Nano MIPS features verified on hardware:
 - ✓ Jump: J, JAL, JR
 - ✓ Hazards: Forwarding from EX/MEM and MEM/WB, load-use stalls
 - ✓ GPIO: Output to RGB LED
+
+### Adding Debug Outputs for Oscilloscope
+- Add debug ports to core module exposing internal signals (PC, branch_taken, mem_write, etc.)
+- Wire debug signals to GPIO pins in top-level
+- Use clock divider for scope trigger (12MHz too fast for most scopes)
+- Expose PC bits to see instruction sequence patterns
+- Expose control signals (branch, jump, stall) to see pipeline behavior
+- Opcode bits (instr[15:12]) help identify instruction types on scope

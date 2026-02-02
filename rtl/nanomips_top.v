@@ -10,7 +10,10 @@ module nanomips_top (
     // RGB LED outputs
     output wire        led_r,
     output wire        led_g,
-    output wire        led_b
+    output wire        led_b,
+
+    // Debug outputs on GPIO pins for oscilloscope probing
+    output wire [15:0] dbg_gpio
 );
 
     // =========================================================================
@@ -69,6 +72,16 @@ module nanomips_top (
     wire        dmem_en;
     wire [15:0] dmem_rdata;
 
+    // Debug signals from core
+    wire [15:0] dbg_pc;
+    wire [15:0] dbg_instr;
+    wire        dbg_branch_taken;
+    wire        dbg_jump;
+    wire        dbg_mem_write;
+    wire        dbg_mem_read;
+    wire        dbg_reg_write;
+    wire        dbg_stall;
+
     nanomips_core u_core (
         .clk        (clk),
         .rst_n      (rst_n_sync),
@@ -80,7 +93,15 @@ module nanomips_top (
         .dmem_we    (dmem_we),
         .dmem_byte_en(dmem_byte_en),
         .dmem_en    (dmem_en),
-        .dmem_rdata (dmem_rdata)
+        .dmem_rdata (dmem_rdata),
+        .dbg_pc           (dbg_pc),
+        .dbg_instr        (dbg_instr),
+        .dbg_branch_taken (dbg_branch_taken),
+        .dbg_jump         (dbg_jump),
+        .dbg_mem_write    (dbg_mem_write),
+        .dbg_mem_read     (dbg_mem_read),
+        .dbg_reg_write    (dbg_reg_write),
+        .dbg_stall        (dbg_stall)
     );
 
     // =========================================================================
@@ -194,5 +215,47 @@ module nanomips_top (
         .RGB1(led_g),
         .RGB2(led_r)
     );
+
+    // =========================================================================
+    // Debug GPIO Outputs for Oscilloscope Probing
+    // =========================================================================
+    // Pin mapping (directly readable labels):
+    //   dbg_gpio[0]  = clk_div     - Clock divided by 256 (~47kHz)
+    //   dbg_gpio[1]  = PC[1]       - Program counter bit 1
+    //   dbg_gpio[2]  = PC[2]       - Program counter bit 2
+    //   dbg_gpio[3]  = PC[3]       - Program counter bit 3
+    //   dbg_gpio[4]  = PC[4]       - Program counter bit 4
+    //   dbg_gpio[5]  = PC[5]       - Program counter bit 5
+    //   dbg_gpio[6]  = branch_taken - Branch executed
+    //   dbg_gpio[7]  = jump        - Jump (J/JAL/JR) executed
+    //   dbg_gpio[8]  = mem_write   - Store operation
+    //   dbg_gpio[9]  = mem_read    - Load operation
+    //   dbg_gpio[10] = reg_write   - Register writeback
+    //   dbg_gpio[11] = stall       - Pipeline stall
+    //   dbg_gpio[12] = instr[12]   - Instruction bit (opcode)
+    //   dbg_gpio[13] = instr[13]   - Instruction bit (opcode)
+    //   dbg_gpio[14] = instr[14]   - Instruction bit (opcode)
+    //   dbg_gpio[15] = instr[15]   - Instruction bit (opcode)
+
+    // Divided clock for easier scope triggering
+    reg [7:0] clk_divider = 8'd0;
+    always @(posedge clk) clk_divider <= clk_divider + 8'd1;
+
+    assign dbg_gpio[0]  = clk_divider[7];   // ~47kHz clock
+    assign dbg_gpio[1]  = dbg_pc[1];
+    assign dbg_gpio[2]  = dbg_pc[2];
+    assign dbg_gpio[3]  = dbg_pc[3];
+    assign dbg_gpio[4]  = dbg_pc[4];
+    assign dbg_gpio[5]  = dbg_pc[5];
+    assign dbg_gpio[6]  = dbg_branch_taken;
+    assign dbg_gpio[7]  = dbg_jump;
+    assign dbg_gpio[8]  = dbg_mem_write;
+    assign dbg_gpio[9]  = dbg_mem_read;
+    assign dbg_gpio[10] = dbg_reg_write;
+    assign dbg_gpio[11] = dbg_stall;
+    assign dbg_gpio[12] = dbg_instr[12];
+    assign dbg_gpio[13] = dbg_instr[13];
+    assign dbg_gpio[14] = dbg_instr[14];
+    assign dbg_gpio[15] = dbg_instr[15];
 
 endmodule

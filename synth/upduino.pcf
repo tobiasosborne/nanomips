@@ -25,27 +25,27 @@ set_io led_g        40      # Green LED
 set_io led_b        39      # Blue LED
 
 # -----------------------------------------------------------------------------
-# GPIO Header Pins
+# Debug GPIO Header Pins (directly for scope probing)
 # -----------------------------------------------------------------------------
 # Left header (active side)
-set_io gpio[0]      2       # GPIO 0
-set_io gpio[1]      46      # GPIO 1
-set_io gpio[2]      47      # GPIO 2
-set_io gpio[3]      45      # GPIO 3
-set_io gpio[4]      48      # GPIO 4
-set_io gpio[5]      3       # GPIO 5
-set_io gpio[6]      4       # GPIO 6
-set_io gpio[7]      44      # GPIO 7
+set_io dbg_gpio[0]  2       # clk_div (~47kHz)
+set_io dbg_gpio[1]  46      # PC[1]
+set_io dbg_gpio[2]  47      # PC[2]
+set_io dbg_gpio[3]  45      # PC[3]
+set_io dbg_gpio[4]  48      # PC[4]
+set_io dbg_gpio[5]  3       # PC[5]
+set_io dbg_gpio[6]  4       # branch_taken
+set_io dbg_gpio[7]  44      # jump
 
 # Right header
-set_io gpio[8]      6       # GPIO 8
-set_io gpio[9]      9       # GPIO 9
-set_io gpio[10]     10      # GPIO 10
-set_io gpio[11]     11      # GPIO 11
-set_io gpio[12]     12      # GPIO 12
-set_io gpio[13]     13      # GPIO 13
-set_io gpio[14]     18      # GPIO 14
-set_io gpio[15]     19      # GPIO 15
+set_io dbg_gpio[8]  6       # mem_write
+set_io dbg_gpio[9]  9       # mem_read
+set_io dbg_gpio[10] 10      # reg_write
+set_io dbg_gpio[11] 11      # stall
+set_io dbg_gpio[12] 12      # instr[12] (opcode)
+set_io dbg_gpio[13] 13      # instr[13] (opcode)
+set_io dbg_gpio[14] 18      # instr[14] (opcode)
+set_io dbg_gpio[15] 19      # instr[15] (opcode)
 
 # -----------------------------------------------------------------------------
 # SPI Flash (directly connected on board - typically used for programming)

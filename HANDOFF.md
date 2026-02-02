@@ -1,50 +1,42 @@
 # Handoff - 2026-02-02 (Session 15)
 
 ## What Was Done
-- **Verified bugfixes on FPGA hardware**: Both BNE and pc_plus_2 fixes confirmed working
-- **Tested RGB cycle program**: R→G→B cycling with BNE delay loops works correctly
-- **Tested JAL/JR subroutine calls**: `led_cycle.asm` (R→G→B→W→off) works on hardware
+- **Verified bugfixes on FPGA hardware**: BNE and pc_plus_2 fixes confirmed working
+- **Tested JAL/JR subroutine calls**: `led_cycle.asm` (R→G→B→W→off) works
 - **Ran hazard unit tests**: 16/16 tests pass in simulation
+- **Added debug outputs**: 16 GPIO pins expose internal signals for oscilloscope probing
 
-## Hardware Test Results
+## Debug Pin Map
 
-### RGB Cycle Test (`led_rgb_cycle_debug.asm`)
-- Red, Green, Blue cycling with ~0.3s delays
-- Confirms BNE loops execute correctly
-- Confirms branch targets calculated correctly (pc_plus_2 fix working)
-
-### JAL/JR Test (`led_cycle.asm`)
-- R→G→B→W→off cycling using subroutine calls
-- `JAL delay` / `JR r7` pattern works correctly
-- Link register (r7) saves return address properly
-
-### Simulation Tests
-- `tb_core_hazard.v`: 16/16 tests pass
-  - EX→EX forwarding
-  - MEM→EX forwarding
-  - Load-use stalls
-  - Dependency chains
-  - r0 handling
+| Pin | FPGA | Signal | Description |
+|-----|------|--------|-------------|
+| dbg_gpio[0] | 2 | clk_div | Clock ÷256 (~47kHz) |
+| dbg_gpio[1] | 46 | PC[1] | Program counter bit 1 |
+| dbg_gpio[2] | 47 | PC[2] | Program counter bit 2 |
+| dbg_gpio[3] | 45 | PC[3] | Program counter bit 3 |
+| dbg_gpio[4] | 48 | PC[4] | Program counter bit 4 |
+| dbg_gpio[5] | 3 | PC[5] | Program counter bit 5 |
+| dbg_gpio[6] | 4 | branch_taken | BEQ/BNE executed |
+| dbg_gpio[7] | 44 | jump | J/JAL/JR executed |
+| dbg_gpio[8] | 6 | mem_write | Store (SW/SB) |
+| dbg_gpio[9] | 9 | mem_read | Load (LW/LB/LBU) |
+| dbg_gpio[10] | 10 | reg_write | Register writeback |
+| dbg_gpio[11] | 11 | stall | Pipeline stalled |
+| dbg_gpio[12-15] | 12,13,18,19 | instr[15:12] | Opcode bits |
 
 ## Current State
 
-**Fully working on FPGA**:
-- All arithmetic/logic instructions (ADD, SUB, AND, OR, XOR, SLT, SLTU)
-- All immediate instructions (ADDI, ANDI, ORI, XORI, SLTI, SLTIU, LUI)
-- Memory operations (LW, SW, LB, LBU, SB)
-- Branches (BEQ, BNE) with correct comparison and targets
-- Jumps (J, JAL, JR)
-- GPIO peripheral (LED control)
-- Hazard detection and forwarding
-
-**Phase 1 Nano MIPS is functionally complete.**
+**Phase 1 Nano MIPS is functionally complete on FPGA:**
+- All 24 instructions working
+- Hazard detection/forwarding working
+- GPIO peripheral working
+- Debug outputs for oscilloscope probing
 
 ## Next Steps
 
 1. **UART peripheral**: Add serial communication for debugging
 2. **Monitor program**: Simple command-line interface over UART
-3. **More comprehensive ISA tests**: Automated test runner
-4. **Documentation**: Update spec with implementation notes
+3. **Use oscilloscope**: Probe debug pins to observe execution
 
 ## Build Commands
 
@@ -57,11 +49,3 @@ nextpnr-ice40 -q --up5k --package sg48 --json build/nanomips_final.json --pcf sy
 icepack build/nanomips_final.asc build/nanomips_final.bin
 iceprog build/nanomips_final.bin
 ```
-
-## Test Programs
-
-| Program | Purpose | Status |
-|---------|---------|--------|
-| `led_rgb_cycle_debug.asm` | R→G→B with BNE delays | ✓ Working |
-| `led_cycle.asm` | R→G→B→W→off with JAL/JR | ✓ Working |
-| `led_delay_then_green.asm` | Quick BNE test | ✓ Working |
